@@ -1,10 +1,12 @@
-"""Wavely: scroll and zoom any Windows app with hand gestures."""
+"""Wavely: scroll, zoom and turn pages in Windows apps with hand gestures."""
 
 import argparse
+import ctypes
 import hashlib
 import sys
 import time
 import urllib.request
+from ctypes import wintypes
 from pathlib import Path
 
 import cv2
@@ -13,7 +15,7 @@ from mediapipe.tasks.python import BaseOptions, vision
 from pynput.keyboard import Controller as Keyboard, Key
 from pynput.mouse import Controller as Mouse
 
-from gestures import INDEX_TIP, PAUSE, SCROLL, THUMB_TIP, ZOOM, GestureEngine
+from gestures import INDEX_TIP, PAGE, PAUSE, SCROLL, THUMB_TIP, ZOOM, GestureEngine
 
 MODEL_PATH = Path(__file__).parent / "models" / "hand_landmarker.task"
 MODEL_URL = (
@@ -23,7 +25,21 @@ MODEL_URL = (
 MODEL_SHA256 = "fbc2a30080c3c557093b5ddfc334698132eb341044ccee322ccf8bcf3607cde1"
 
 WINDOW = "Wavely"
-COLORS = {PAUSE: (160, 160, 160), SCROLL: (80, 200, 80), ZOOM: (240, 160, 40)}
+COLORS = {
+    PAUSE: (160, 160, 160),
+    SCROLL: (80, 200, 80),
+    ZOOM: (240, 160, 40),
+    PAGE: (80, 180, 250),
+}
+
+user32 = ctypes.WinDLL("user32")
+user32.GetCursorPos.argtypes = [ctypes.POINTER(wintypes.POINT)]
+user32.WindowFromPoint.argtypes = [wintypes.POINT]
+user32.WindowFromPoint.restype = wintypes.HWND
+user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+user32.GetAncestor.restype = wintypes.HWND
+user32.GetForegroundWindow.restype = wintypes.HWND
+GA_ROOT = 2
 
 
 def load_model():
@@ -65,8 +81,22 @@ def read_hand(tracker, frame, timestamp_ms):
     return image, world
 
 
+def pointer_on_active_window():
+    """Keys go to the active window, so check it is the one being pointed at."""
+    point = wintypes.POINT()
+    if not user32.GetCursorPos(ctypes.byref(point)):
+        return False
+    window = user32.GetAncestor(user32.WindowFromPoint(point), GA_ROOT)
+    return window is not None and window == user32.GetForegroundWindow()
+
+
 def perform(action, mouse, keyboard):
     """Send the action to the window under the mouse pointer."""
+    if action.page:
+        if pointer_on_active_window():
+            keyboard.tap(Key.right if action.page > 0 else Key.left)
+        else:
+            print("Page not turned: click the document once, then swipe again.")
     if action.scroll:
         mouse.scroll(0, action.scroll)
     if action.zoom:
@@ -128,7 +158,7 @@ def run(args):
                 image, world = read_hand(tracker, frame, last_ms)
                 action = engine.update(image, world, now)
                 if args.dry_run:
-                    if action.scroll or action.zoom or action.mode != last_mode:
+                    if action.scroll or action.zoom or action.page or action.mode != last_mode:
                         print(action)
                     last_mode = action.mode
                 else:

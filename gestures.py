@@ -1,4 +1,4 @@
-"""Turn hand landmarks into scroll and zoom amounts. No camera or OS code here."""
+"""Turn hand landmarks into scroll, zoom and page turns. No camera or OS code here."""
 
 import math
 from dataclasses import dataclass
@@ -10,7 +10,7 @@ MIDDLE_MCP, MIDDLE_PIP, MIDDLE_TIP = 9, 10, 12
 RING_PIP, RING_TIP = 14, 16
 PINKY_PIP, PINKY_TIP = 18, 20
 
-PAUSE, SCROLL, ZOOM = "pause", "scroll", "zoom"
+PAUSE, SCROLL, ZOOM, PAGE = "pause", "scroll", "zoom", "page"
 
 # Straight fingers measure about 1.35 and folded ones about 0.7.
 EXTENDED = 1.15
@@ -24,6 +24,19 @@ SCROLL_STEP = 0.25
 SCROLL_GAIN = 6.0
 # Change in thumb-index gap, in palm lengths, that makes one zoom notch.
 ZOOM_STEP = 0.15
+# Zoom starts once the gap changes less than this within REST_SECONDS, so that
+# forming the pose does not count as zooming.
+ZOOM_REST = 0.08
+# Leaving the zoom pose for less than this is a tracking glitch, not a pause.
+ZOOM_RELEASE_SECONDS = 0.4
+# A swipe starts from a still hand and covers this many palm lengths in this time.
+SWIPE_LENGTH = 0.8
+SWIPE_SECONDS = 0.5
+# The hand is still if it moved less than REST_MOVE palm lengths in REST_SECONDS.
+REST_MOVE = 0.15
+REST_SECONDS = 0.15
+# After a swipe, ignore the opposite one this long so the hand can come back.
+RETURN_SECONDS = 1.0
 
 
 def distance(a, b):
@@ -38,10 +51,16 @@ def classify(world):
             world[pip], world[WRIST]
         )
 
-    if extended(RING_TIP, RING_PIP) or extended(PINKY_TIP, PINKY_PIP):
+    index = extended(INDEX_TIP, INDEX_PIP)
+    middle = extended(MIDDLE_TIP, MIDDLE_PIP)
+    ring = extended(RING_TIP, RING_PIP)
+    pinky = extended(PINKY_TIP, PINKY_PIP)
+    if index and middle and ring and pinky:
+        return PAGE
+    if ring or pinky:
         return PAUSE
-    if extended(MIDDLE_TIP, MIDDLE_PIP):
-        return SCROLL if extended(INDEX_TIP, INDEX_PIP) else PAUSE
+    if middle:
+        return SCROLL if index else PAUSE
     reach = distance(world[INDEX_TIP], world[WRIST])
     if reach > INDEX_REACH * distance(world[INDEX_MCP], world[WRIST]):
         return ZOOM
@@ -79,6 +98,7 @@ class Action:
     mode: str = PAUSE
     scroll: float = 0.0  # wheel notches, positive scrolls up
     zoom: int = 0  # wheel notches, positive zooms in
+    page: int = 0  # 1 for the next page, -1 for the previous one
 
 
 class GestureEngine:
@@ -89,10 +109,15 @@ class GestureEngine:
         self.zoom_step = ZOOM_STEP / zoom_speed
         self.mode = PAUSE
         self.candidate, self.count = PAUSE, 0
+        self.last_page, self.last_page_time = 0, 0.0
+        # 1 while zooming in, -1 while zooming out, 0 until the first notch.
+        self.zoom_direction, self.zoom_time = 0, 0.0
         self._reset()
 
     def _reset(self):
         self.filter, self.last, self.pending = OneEuroFilter(), None, 0.0
+        self.trail, self.rest = [], None
+        self.zoom_ready = False
 
     def update(self, image, world, now):
         """image: 21 (x, y) in frame heights; world: 21 (x, y, z) in metres.
@@ -110,6 +135,8 @@ class GestureEngine:
             return self._scroll(image, now)
         if self.mode == ZOOM:
             return self._zoom(world, now)
+        if self.mode == PAGE:
+            return self._page(image, now)
         return Action()
 
     def _moved(self, value, now):
@@ -132,7 +159,53 @@ class GestureEngine:
     def _zoom(self, world, now):
         palm = max(distance(world[WRIST], world[MIDDLE_MCP]), 1e-6)
         gap = distance(world[THUMB_TIP], world[INDEX_TIP]) / palm
-        self.pending += self._moved(gap, now) / self.zoom_step
+        if now - self.zoom_time > ZOOM_RELEASE_SECONDS:
+            self.zoom_direction = 0
+        self.zoom_time = now
+        moved = self._moved(gap, now)
+        if not self.zoom_ready:
+            self.trail.append((now, self.last))
+            while len(self.trail) > 1 and now - self.trail[1][0] >= REST_SECONDS:
+                self.trail.pop(0)
+            gaps = [value for _, value in self.trail]
+            self.zoom_ready = (
+                now - self.trail[0][0] >= REST_SECONDS
+                and max(gaps) - min(gaps) < ZOOM_REST
+            )
+            return Action(ZOOM)
+
+        self.pending += moved / self.zoom_step
+        # The first notch locks the direction until the pose is released, so
+        # the fingers can come back without undoing the zoom.
+        if self.pending * self.zoom_direction < -0.5:
+            self.pending = -0.5 * self.zoom_direction
         steps = int(self.pending)
+        if steps and not self.zoom_direction:
+            self.zoom_direction = 1 if steps > 0 else -1
         self.pending -= steps
         return Action(ZOOM, zoom=steps)
+
+    def _page(self, image, now):
+        palm = max(distance(image[WRIST], image[MIDDLE_MCP]), 0.05)
+        here = image[MIDDLE_MCP]
+        self.trail.append((now, here))
+        # Keep one point at least REST_SECONDS old to compare with.
+        while len(self.trail) > 1 and now - self.trail[1][0] >= REST_SECONDS:
+            self.trail.pop(0)
+        then, there = self.trail[0]
+        if now - then >= REST_SECONDS and distance(here, there) < REST_MOVE * palm:
+            self.rest = (now, here)
+        if self.rest is None or now - self.rest[0] > SWIPE_SECONDS:
+            return Action(PAGE)
+
+        dx = (here[0] - self.rest[1][0]) / palm
+        dy = (here[1] - self.rest[1][1]) / palm
+        if abs(dx) < SWIPE_LENGTH or abs(dy) > abs(dx) / 2:
+            return Action(PAGE)
+        # The camera faces the user, so their left is the image's right.
+        page = 1 if dx > 0 else -1
+        self.trail, self.rest = [], None
+        if page == -self.last_page and now - self.last_page_time < RETURN_SECONDS:
+            return Action(PAGE)
+        self.last_page, self.last_page_time = page, now
+        return Action(PAGE, page=page)

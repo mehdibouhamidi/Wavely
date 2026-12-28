@@ -1,7 +1,7 @@
 import random
 import unittest
 
-from gestures import PAUSE, SCROLL, ZOOM, GestureEngine, classify
+from gestures import PAGE, PAUSE, SCROLL, ZOOM, GestureEngine, classify
 
 
 def hand(fingers="", gap=0.5, curled_index=False):
@@ -43,7 +43,8 @@ class Classify(unittest.TestCase):
         self.assertEqual(classify(hand("i")), ZOOM)
         self.assertEqual(classify(hand("", gap=0.05, curled_index=True)), ZOOM)
         self.assertEqual(classify(hand("")), PAUSE)
-        self.assertEqual(classify(hand("imrp")), PAUSE)
+        self.assertEqual(classify(hand("imrp")), PAGE)
+        self.assertEqual(classify(hand("imr")), PAUSE)
 
 
 class Engine(unittest.TestCase):
@@ -88,6 +89,105 @@ class Engine(unittest.TestCase):
         self.assertEqual(engine.mode, SCROLL)
         engine.update(None, None, 2)
         self.assertEqual(engine.mode, PAUSE)
+
+
+class ZoomLock(unittest.TestCase):
+    def setUp(self):
+        self.engine, self.time = GestureEngine(), 0.0
+
+    def gaps(self, *gaps):
+        """Move the fingers through the gaps; return zoom in and zoom out sums."""
+        up = down = 0
+        for a, b in zip(gaps, gaps[1:]):
+            for g in ramp(a, b, 15):
+                zoom = self.show(hand("i", g))
+                up, down = up + max(zoom, 0), down + min(zoom, 0)
+        return up, down
+
+    def show(self, world):
+        self.time += 1 / 30
+        return self.engine.update(image(), world, self.time).zoom
+
+    def test_bringing_fingers_back_does_not_undo(self):
+        up, down = self.gaps(0.1, 1.0, 0.1)
+        self.assertAlmostEqual(up, 6, delta=1)
+        self.assertEqual(down, 0)
+        self.setUp()
+        up, down = self.gaps(1.0, 0.1, 1.0)
+        self.assertAlmostEqual(down, -6, delta=1)
+        self.assertEqual(up, 0)
+
+    def test_repeating_keeps_zooming(self):
+        up, down = self.gaps(0.1, 1.0, 0.1, 1.0)
+        self.assertAlmostEqual(up, 12, delta=2)
+        self.assertEqual(down, 0)
+
+    def test_open_hand_allows_the_other_direction(self):
+        self.gaps(0.1, 1.0)
+        for _ in range(15):
+            self.show(hand("imrp"))
+        self.assertLess(self.gaps(1.0, 0.1)[1], -4)
+
+    def test_tracking_glitch_keeps_the_lock(self):
+        self.gaps(0.1, 1.0)
+        for _ in range(3):
+            self.show(hand(""))
+        self.assertEqual(self.gaps(1.0, 0.1), (0, 0))
+
+    def test_forming_the_pose_does_not_zoom(self):
+        # Fingers still closing when the pose is first seen, then spread.
+        for i in range(12):
+            self.assertEqual(self.show(hand("i", 1.0 - i * 0.08)), 0)
+        up, down = self.gaps(0.1, 1.0)
+        self.assertGreater(up, 4)
+        self.assertEqual(down, 0)
+
+    def test_tremor_is_ignored(self):
+        rng = random.Random(2)
+        self.gaps(0.1, 0.6)
+        total = sum(
+            abs(self.show(hand("i", 0.6 + rng.gauss(0, 0.02)))) for _ in range(600)
+        )
+        self.assertLessEqual(total, 1)
+
+
+class Swipe(unittest.TestCase):
+    def pages(self, *path, frames=8, hold=8):
+        """Swipe an open hand through the points, resting at each one."""
+        points = [path[0]] * 12
+        for (ax, ay), (bx, by) in zip(path, path[1:]):
+            for i in range(1, frames + 1):
+                t = i / frames
+                points.append((ax + (bx - ax) * t, ay + (by - ay) * t))
+            points += [(bx, by)] * hold
+        engine, pages = GestureEngine(), []
+        for n, (x, y) in enumerate(points):
+            img = [(x, y + 0.2)] + [(x, y)] * 20
+            page = engine.update(img, hand("imrp"), n / 30).page
+            if page:
+                pages.append(page)
+        return pages
+
+    def test_left_is_next_and_right_is_previous(self):
+        # The image is not mirrored: the user's left is a larger x.
+        self.assertEqual(self.pages((0.5, 0.5), (0.8, 0.5)), [1])
+        self.assertEqual(self.pages((0.8, 0.5), (0.5, 0.5)), [-1])
+
+    def test_bringing_the_hand_back_does_not_undo(self):
+        a, b = (0.5, 0.5), (0.8, 0.5)
+        self.assertEqual(self.pages(a, b, a, b), [1, 1])
+
+    def test_opposite_swipe_works_after_a_wait(self):
+        self.assertEqual(self.pages((0.5, 0.5), (0.8, 0.5), (0.5, 0.5), hold=40), [1, -1])
+
+    def test_slow_vertical_or_entering_hand_does_nothing(self):
+        self.assertEqual(self.pages((0.5, 0.5), (0.8, 0.5), frames=60), [])
+        self.assertEqual(self.pages((0.5, 0.3), (0.5, 0.7)), [])
+        engine = GestureEngine()
+        for n in range(12):
+            x = 0.3 + n * 0.04
+            img = [(x, 0.7)] + [(x, 0.5)] * 20
+            self.assertEqual(engine.update(img, hand("imrp"), n / 30).page, 0)
 
 
 if __name__ == "__main__":
