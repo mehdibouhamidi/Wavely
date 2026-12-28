@@ -1,16 +1,20 @@
 # Wavely
 
-Scroll and zoom any Windows app with hand gestures, using your webcam.
+Scroll and zoom any Windows app (PDF readers, browsers and more) with hand
+gestures, using your webcam. Video is processed on your computer and is never
+saved or sent anywhere.
 
-**Status:** early development. The app itself is not written yet.
-
-## Planned gestures
+## Gestures
 
 | Gesture | Action |
 |---|---|
-| Index and middle fingers up, move hand up or down | Scroll |
-| Pinch thumb and index finger, then spread or close | Zoom |
-| Fist, or no hand visible | Pause |
+| Index and middle fingers up, move hand up or down | Scroll, as if dragging the page |
+| Other three fingers folded, spread thumb and index finger | Zoom in |
+| Other three fingers folded, bring thumb and index finger together | Zoom out |
+| Fist, open hand, or no hand visible | Pause |
+
+To keep scrolling or zooming the same way, pause with an open hand, move back to
+where you started, and make the gesture again.
 
 ## Setup
 
@@ -18,5 +22,32 @@ Requires Windows, a webcam and Python 3.
 
 ```powershell
 python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install mediapipe opencv-python pynput
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+```
+
+## Use
+
+```powershell
+.\.venv\Scripts\python.exe wavely.py
+```
+
+The first run downloads the hand tracking model (8 MB). Leave the mouse pointer
+over the document: scrolling and zooming go to the window under it. To stop, press
+Ctrl+C in the terminal, or close the camera window.
+
+| Option | Effect |
+|---|---|
+| `--scroll-speed 2` | Scroll twice as fast (default 1) |
+| `--zoom-speed 0.5` | Zoom half as fast (default 1) |
+| `--invert` | Reverse the scroll direction |
+| `--no-preview` | Hide the camera window |
+| `--dry-run` | Print actions without sending them |
+| `--camera 1` | Use another camera |
+
+Apps running as administrator ignore Wavely unless it also runs as administrator.
+
+## Tests
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest
 ```
