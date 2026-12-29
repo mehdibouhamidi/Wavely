@@ -90,6 +90,15 @@ class Engine(unittest.TestCase):
         engine.update(None, None, 2)
         self.assertEqual(engine.mode, PAUSE)
 
+    def test_pause_button_and_live_settings(self):
+        engine = GestureEngine()
+        engine.enabled = False
+        frames = [(image(y), hand("im")) for y in ramp(0.6, 0.4)]
+        self.assertEqual(play(engine, frames), (0, 0))
+        engine.enabled = True
+        engine.configure(scroll_speed=2, zoom_speed=1, invert=True)
+        self.assertAlmostEqual(play(engine, frames, 5)[0], 12, delta=1)
+
 
 class ZoomLock(unittest.TestCase):
     def setUp(self):

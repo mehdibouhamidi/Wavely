@@ -1,3 +1,4 @@
 mediapipe
 opencv-python
 pynput
+PySide6-Essentials

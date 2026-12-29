@@ -28,9 +28,9 @@ python -m venv .venv
 
 3. Click the document once and leave the mouse pointer over it. Gestures act on the
    window under the pointer.
-4. Show one hand to the camera and use the gestures below. The small camera window
-   shows the current mode: PAUSE, SCROLL, ZOOM or PAGE.
-5. To stop, close the camera window or press Ctrl+C in PowerShell.
+4. Show one hand to the camera and use the gestures below. The Wavely window
+   shows your hand and the current gesture. **Pause** turns gestures off for a while.
+5. To stop, close the Wavely window or press Ctrl+C in PowerShell.
 
 ### Gestures
 
@@ -53,16 +53,20 @@ python -m venv .venv
 - **Turning pages** ignores the opposite swipe for one second, so you can bring your
   hand back.
 
-## Options
+## Settings
 
-Add these after `wavely.py`, for example `wavely.py --scroll-speed 2`.
+Open **Settings** in the Wavely window to change the scroll and zoom speed, reverse
+the scroll direction or hide the camera image. The speeds and direction are remembered.
+**Gestures** shows a reminder of every gesture.
+
+You can also set options when starting Wavely. Add these after `wavely.py`, for example `wavely.py --scroll-speed 2`.
 
 | Option | Effect |
 |---|---|
-| `--scroll-speed 2` | Scroll twice as fast (default 1) |
-| `--zoom-speed 0.5` | Zoom half as fast (default 1) |
+| `--scroll-speed 2` | Scroll twice as fast (0.1 to 4) |
+| `--zoom-speed 0.5` | Zoom half as fast (0.1 to 4) |
 | `--invert` | Reverse the scroll direction |
-| `--no-preview` | Hide the camera window |
+| `--no-preview` | Run without a window |
 | `--dry-run` | Print actions without sending them |
 | `--camera 1` | Use another camera |
 

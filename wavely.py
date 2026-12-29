@@ -4,6 +4,7 @@ import argparse
 import ctypes
 import hashlib
 import sys
+import threading
 import time
 import urllib.request
 from ctypes import wintypes
@@ -15,7 +16,7 @@ from mediapipe.tasks.python import BaseOptions, vision
 from pynput.keyboard import Controller as Keyboard, Key
 from pynput.mouse import Controller as Mouse
 
-from gestures import INDEX_TIP, PAGE, PAUSE, SCROLL, THUMB_TIP, ZOOM, GestureEngine
+from gestures import GestureEngine
 
 MODEL_PATH = Path(__file__).parent / "models" / "hand_landmarker.task"
 MODEL_URL = (
@@ -23,14 +24,6 @@ MODEL_URL = (
     "hand_landmarker/float16/1/hand_landmarker.task"
 )
 MODEL_SHA256 = "fbc2a30080c3c557093b5ddfc334698132eb341044ccee322ccf8bcf3607cde1"
-
-WINDOW = "Wavely"
-COLORS = {
-    PAUSE: (160, 160, 160),
-    SCROLL: (80, 200, 80),
-    ZOOM: (240, 160, 40),
-    PAGE: (80, 180, 250),
-}
 
 user32 = ctypes.WinDLL("user32")
 user32.GetCursorPos.argtypes = [ctypes.POINTER(wintypes.POINT)]
@@ -91,45 +84,28 @@ def pointer_on_active_window():
 
 
 def perform(action, mouse, keyboard):
-    """Send the action to the window under the mouse pointer."""
+    """Send the action to the window under the mouse pointer.
+
+    Returns a message for the user if it could not be done.
+    """
     if action.page:
         if pointer_on_active_window():
             keyboard.tap(Key.right if action.page > 0 else Key.left)
         else:
-            print("Page not turned: click the document once, then swipe again.")
+            return "Click the document, then swipe again"
     if action.scroll:
         mouse.scroll(0, action.scroll)
     if action.zoom:
         with keyboard.pressed(Key.ctrl):
             mouse.scroll(0, action.zoom)
+    return None
 
 
-def draw(frame, image, mode):
-    color = COLORS[mode]
-    if image:
-        height = frame.shape[0]
-        points = [(int(x * height), int(y * height)) for x, y in image]
-        for point in points:
-            cv2.circle(frame, point, 4, color, -1)
-        if mode == ZOOM:
-            cv2.line(frame, points[THUMB_TIP], points[INDEX_TIP], color, 3)
-    view = cv2.resize(cv2.flip(frame, 1), (320, 240))
-    cv2.rectangle(view, (0, 0), (320, 30), color, -1)
-    cv2.putText(
-        view, mode.upper(), (8, 22), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 0), 2
-    )
-    cv2.imshow(WINDOW, view)
+def track(args, engine, stop):
+    """Follow the hand and act on it until the stop event is set.
 
-
-def window_closed():
-    """True once the user presses q or Esc in the preview, or closes it."""
-    if cv2.waitKey(1) & 0xFF in (ord("q"), 27):
-        return True
-    return cv2.getWindowProperty(WINDOW, cv2.WND_PROP_VISIBLE) < 1
-
-
-def run(args):
-    engine = GestureEngine(args.scroll_speed, args.zoom_speed, args.invert)
+    Yields (frame, image points, action, zoom direction, message) per frame.
+    """
     mouse, keyboard = Mouse(), Keyboard()
     camera = None
     with create_tracker() as tracker:
@@ -142,13 +118,8 @@ def run(args):
                     f"cannot open camera {args.camera}. Close other apps using it, "
                     "check Windows camera privacy settings, or try --camera 1"
                 )
-            if not args.no_preview:
-                cv2.namedWindow(WINDOW, cv2.WINDOW_AUTOSIZE)
-                cv2.setWindowProperty(WINDOW, cv2.WND_PROP_TOPMOST, 1)
-            print("Wavely is running. Press Ctrl+C here to stop.")
-
             start, last_ms, last_mode = time.monotonic(), -1, None
-            while True:
+            while not stop.is_set():
                 ok, frame = camera.read()
                 if not ok:
                     raise RuntimeError("the camera stopped sending images")
@@ -157,39 +128,52 @@ def run(args):
                 last_ms = max(last_ms + 1, int(now * 1000))
                 image, world = read_hand(tracker, frame, last_ms)
                 action = engine.update(image, world, now)
-                if args.dry_run:
-                    if action.scroll or action.zoom or action.page or action.mode != last_mode:
-                        print(action)
-                    last_mode = action.mode
-                else:
-                    perform(action, mouse, keyboard)
-                if not args.no_preview:
-                    draw(frame, image, action.mode)
-                    if window_closed():
-                        break
+                message = None
+                if not args.dry_run:
+                    message = perform(action, mouse, keyboard)
+                elif (
+                    action.scroll or action.zoom or action.page
+                    or action.mode != last_mode
+                ):
+                    print(action)
+                last_mode = action.mode
+                yield frame, image, action, engine.zoom_direction, message
         finally:
             if camera is not None:
                 camera.release()
-            cv2.destroyAllWindows()
 
 
-def positive(text):
+def run(args):
+    engine = GestureEngine()
+    if not args.no_preview:
+        import ui
+
+        ui.run(engine, lambda stop: track(args, engine, stop), args)
+        return
+    engine.configure(args.scroll_speed or 1.0, args.zoom_speed or 1.0, bool(args.invert))
+    print("Wavely is running. Press Ctrl+C here to stop.")
+    for *_, message in track(args, engine, threading.Event()):
+        if message:
+            print(f"Page not turned. {message}.")
+
+
+def speed(text):
     value = float(text)
-    if not 0 < value < float("inf"):
-        raise argparse.ArgumentTypeError("must be greater than 0")
+    if not 0.1 <= value <= 4:
+        raise argparse.ArgumentTypeError("must be between 0.1 and 4")
     return value
 
 
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--camera", type=int, default=0, help="camera number")
-    parser.add_argument("--scroll-speed", type=positive, default=1.0)
-    parser.add_argument("--zoom-speed", type=positive, default=1.0)
+    parser.add_argument("--scroll-speed", type=speed)
+    parser.add_argument("--zoom-speed", type=speed)
     parser.add_argument(
-        "--invert", action="store_true", help="reverse the scroll direction"
+        "--invert", action="store_true", default=None, help="reverse the scroll direction"
     )
     parser.add_argument(
-        "--no-preview", action="store_true", help="hide the camera window"
+        "--no-preview", action="store_true", help="run without a window"
     )
     parser.add_argument(
         "--dry-run", action="store_true", help="print actions, do not send them"

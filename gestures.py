@@ -105,14 +105,19 @@ class GestureEngine:
     """Feed it one frame at a time; it returns what to do for that frame."""
 
     def __init__(self, scroll_speed=1.0, zoom_speed=1.0, invert=False):
-        self.scroll_gain = SCROLL_GAIN * scroll_speed * (-1 if invert else 1)
-        self.zoom_step = ZOOM_STEP / zoom_speed
+        self.enabled = True
+        self.configure(scroll_speed, zoom_speed, invert)
         self.mode = PAUSE
         self.candidate, self.count = PAUSE, 0
         self.last_page, self.last_page_time = 0, 0.0
         # 1 while zooming in, -1 while zooming out, 0 until the first notch.
         self.zoom_direction, self.zoom_time = 0, 0.0
         self._reset()
+
+    def configure(self, scroll_speed, zoom_speed, invert):
+        """Change the settings, also while running."""
+        self.scroll_gain = SCROLL_GAIN * scroll_speed * (-1 if invert else 1)
+        self.zoom_step = ZOOM_STEP / zoom_speed
 
     def _reset(self):
         self.filter, self.last, self.pending = OneEuroFilter(), None, 0.0
@@ -124,7 +129,7 @@ class GestureEngine:
 
         Pass None for both when no hand is visible.
         """
-        pose = classify(world) if world else PAUSE
+        pose = classify(world) if world and self.enabled else PAUSE
         self.count = self.count + 1 if pose == self.candidate else 1
         self.candidate = pose
         if pose != self.mode:
