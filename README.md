@@ -1,50 +1,61 @@
 # Wavely
 
-Scroll, zoom and turn pages in Windows apps (PDF readers, browsers and more) with
-hand gestures, using your webcam. Video is processed on your computer and is never
+Scroll, zoom and turn pages in PDFs, web pages and other Windows apps with hand
+gestures, using just your webcam. Video is processed on your computer and is never
 saved or sent anywhere.
 
-## Gestures
+## Install
 
-| Gesture | Action |
-|---|---|
-| Index and middle fingers up, move hand up or down | Scroll, as if dragging the page |
-| Other three fingers folded, spread thumb and index finger | Zoom in |
-| Other three fingers folded, bring thumb and index finger together | Zoom out |
-| Open hand held still, then swiped left | Next page |
-| Open hand held still, then swiped right | Previous page |
-| Fist, still open hand, or no hand visible | Pause |
-
-To keep scrolling the same way, pause with an open hand, move back to where you
-started, and make the gesture again.
-
-Zoom locks to the direction you start with, so after zooming in you can bring your
-fingers back together without zooming out. Spread them again to zoom in further. To
-change direction, open your hand for half a second, then hold the starting position
-briefly before moving: fingers together to zoom in, apart to zoom out.
-
-After a swipe, the opposite swipe is ignored for one second so you can bring your
-hand back. Swipes press the Right and Left arrow keys, so click the document once
-first. If you are zoomed in, some readers move sideways instead of changing page.
-
-## Setup
-
-Requires Windows, a webcam and Python 3.
+You need Windows, a webcam, [Git](https://git-scm.com/) and
+[Python 3](https://www.python.org/downloads/). In PowerShell:
 
 ```powershell
+git clone https://github.com/mehdibouhamidi/Wavely.git
+cd Wavely
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
-## Use
+## How to use
 
-```powershell
-.\.venv\Scripts\python.exe wavely.py
-```
+1. Open your PDF or web page.
+2. Start Wavely from the `Wavely` folder. The first run downloads the hand tracking
+   model (8 MB).
 
-The first run downloads the hand tracking model (8 MB). Leave the mouse pointer
-over the document: scrolling and zooming go to the window under it. To stop, press
-Ctrl+C in the terminal, or close the camera window.
+   ```powershell
+   .\.venv\Scripts\python.exe wavely.py
+   ```
+
+3. Click the document once and leave the mouse pointer over it. Gestures act on the
+   window under the pointer.
+4. Show one hand to the camera and use the gestures below. The small camera window
+   shows the current mode: PAUSE, SCROLL, ZOOM or PAGE.
+5. To stop, close the camera window or press Ctrl+C in PowerShell.
+
+### Gestures
+
+| To do this | Make this gesture |
+|---|---|
+| Scroll | Raise your index and middle fingers, then move your hand up or down |
+| Zoom in | Fold the other three fingers, pinch thumb and index finger, then spread them |
+| Zoom out | Fold the other three fingers, hold thumb and index finger apart, then close them |
+| Next page | Open your hand, hold it still briefly, then swipe left |
+| Previous page | Open your hand, hold it still briefly, then swipe right |
+| Pause | Make a fist, hold your open hand still, or lower your hand |
+
+### Tips
+
+- **Scrolling** works like dragging the page: move your hand up to read further down.
+  To keep going, open your hand, move it back, and make the gesture again.
+- **Zooming** needs a brief hold in the starting position. It then locks to that
+  direction, so you can bring your fingers back without undoing the zoom, and repeat
+  the movement to zoom further. To change direction, open your hand for half a second.
+- **Turning pages** ignores the opposite swipe for one second, so you can bring your
+  hand back.
+
+## Options
+
+Add these after `wavely.py`, for example `wavely.py --scroll-speed 2`.
 
 | Option | Effect |
 |---|---|
@@ -55,7 +66,14 @@ Ctrl+C in the terminal, or close the camera window.
 | `--dry-run` | Print actions without sending them |
 | `--camera 1` | Use another camera |
 
-Apps running as administrator ignore Wavely unless it also runs as administrator.
+## Troubleshooting
+
+- **The camera does not open:** close other apps that use it, check the Windows camera
+  privacy settings, or try `--camera 1`.
+- **The page does not turn:** click the document once, then swipe again. Swipes press
+  the Left and Right arrow keys, so when you are zoomed in, some readers move sideways
+  instead.
+- **Nothing happens in one app:** if that app runs as administrator, Wavely must too.
 
 ## Tests
 
